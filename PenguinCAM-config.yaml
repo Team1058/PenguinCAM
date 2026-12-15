@@ -1,0 +1,141 @@
+# Team 1058 PVC Pirates - PenguinCAM Configuration (Version 2)
+# Machine specs derived from Team 1058 Omio X8-2200 GRBL 1.1 calibration:
+#   X travel: 565mm (22.2 in), Y travel: 790mm (31.1 in), Z travel: 120mm (4.7 in)
+#   Spindle: 2.2kW water-cooled VFD (max 24,000 RPM)
+#   Note: park_position and coolant are intentionally omitted so PenguinCAM emits
+#   portable GRBL-safe G54 G-code without Mach3/Mach4-only G53 or M7/M8 commands.
+
+version: 2
+
+default_machine: omio_x8
+
+team:
+  number: 1058
+  name: "PVC Pirates"
+
+machines:
+  omio_x8:
+    name: "Team 1058 Omio X8-2200 GRBL"
+
+    machine:
+      manufacturer: "Omio"
+      controller: "GRBL"
+      dimensions:
+        x_max: 22.2
+        y_max: 31.1
+        z_max: 4.7
+      standard_work_offset: "G54"
+
+    default_tool:
+      diameter: "1/8"
+
+    machining:
+      z_reference:
+        sacrifice_board_depth: 0.008
+        clearance_height: 0.5
+      tabs:
+        enabled: true
+        width: 0.25
+        height: 0.12
+        remove_tabs: true
+      holes:
+        detection_tolerance: 0.0001
+        min_millable_multiplier: 1.15
+      fixturing:
+        pause_before_perimeter: false
+      pockets:
+        contour_threshold: 510
+
+    tube_facing:
+      depth_margin: 0.005
+      max_roughing_depth: 0.3
+      max_finishing_depth: 0.51
+      phase_1:
+        roughing_tool_edge: 0.05
+        finishing_tool_edge: 0.0625
+      phase_2:
+        roughing_tool_edge: -0.0125
+        finishing_tool_edge: 0.0
+      arc_advance: 0.04
+      arc_radius: 0.05
+
+    materials:
+      polycarbonate:
+        name: "Polycarbonate"
+        description: "Team 1058 Omio polycarbonate - 1/8 single O-flute 16K RPM 65 IPM"
+        spindle_speed: 16000
+        feed_rate: 65.0
+        ramp_feed_rate: 40.0
+        plunge_rate: 18.0
+        traverse_rate: 150.0
+        approach_rate: 45.0
+        ramp_angle: 18.0
+        ramp_start_clearance: 0.100
+        stepover_percentage: 0.50
+        helix_radius_multiplier: 0.75
+        max_slotting_depth: 0.070
+        peck_drill_depth: 0.05
+        corner_min_feed_scale: 0.7
+        tab_width: 0.25
+        tab_height: 0.10
+
+      aluminum:
+        name: "Aluminum 6061"
+        description: "Team 1058 Omio aluminum - 1/8 single O-flute 18K RPM 45 IPM"
+        spindle_speed: 18000
+        feed_rate: 45.0
+        ramp_feed_rate: 28.0
+        plunge_rate: 12.0
+        traverse_rate: 150.0
+        approach_rate: 35.0
+        ramp_angle: 4.0
+        ramp_start_clearance: 0.050
+        stepover_percentage: 0.25
+        helix_radius_multiplier: 0.50
+        max_slotting_depth: 0.060
+        peck_drill_depth: 0.04
+        corner_min_feed_scale: 0.4
+        tab_width: 0.25
+        tab_height: 0.10
+
+      hdpe:
+        name: "HDPE / Delrin"
+        description: "Team 1058 Omio HDPE or Delrin - 1/8 single O-flute 16K RPM 70 IPM"
+        spindle_speed: 16000
+        feed_rate: 70.0
+        ramp_feed_rate: 45.0
+        plunge_rate: 20.0
+        traverse_rate: 150.0
+        approach_rate: 45.0
+        ramp_angle: 20.0
+        ramp_start_clearance: 0.100
+        stepover_percentage: 0.55
+        helix_radius_multiplier: 0.75
+        max_slotting_depth: 0.090
+        peck_drill_depth: 0.05
+        corner_min_feed_scale: 0.7
+        tab_width: 0.25
+        tab_height: 0.10
+
+      plywood:
+        name: "Plywood"
+        description: "Team 1058 Omio plywood - 18K RPM 70 IPM"
+        spindle_speed: 18000
+        feed_rate: 70.0
+        ramp_feed_rate: 45.0
+        plunge_rate: 30.0
+        traverse_rate: 150.0
+        approach_rate: 50.0
+        ramp_angle: 20.0
+        ramp_start_clearance: 0.150
+        stepover_percentage: 0.65
+        helix_radius_multiplier: 0.75
+        max_slotting_depth: 0.125
+        peck_drill_depth: 0.05
+        corner_min_feed_scale: 0.7
+        tab_width: 0.25
+        tab_height: 0.15
+
+    integrations:
+      google_drive:
+        enabled: false

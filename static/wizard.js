@@ -997,8 +997,41 @@
       selectedParts().forEach(function (p) { p.flipped = !p.flipped; });
       drawLayout();
     });
+    var btnAutoPack = $('#btn-autopack');
+    if (btnAutoPack) {
+      btnAutoPack.addEventListener('click', function () {
+        if (state.mode === 'tubing' || !state.parts.length) return;
+        autoPackParts();
+        refitView();
+        drawLayout();
+      });
+    }
     $('#btn-zoom-in').addEventListener('click', function () { state.zoom = Math.min(5, state.zoom * 1.25); refitView(); drawLayout(); });
     $('#btn-zoom-out').addEventListener('click', function () { state.zoom = Math.max(0.2, state.zoom / 1.25); refitView(); drawLayout(); });
+  }
+
+  // Shelf-pack all 2D parts inside the active machine's X bed width with safe kerf clearance.
+  function autoPackParts() {
+    if (state.mode === 'tubing' || !state.parts.length) return;
+    var gap = Math.max((state.tool_diameter || 0.125) * 1.5, 0.25);
+    var maxW = (state.machine && state.machine.width) ? state.machine.width : 22.2;
+    var ordered = state.parts.slice().sort(function (a, b) {
+      var sa = placedShape(a), sb = placedShape(b);
+      return (sb.h - sa.h) || (sb.w - sa.w);
+    });
+    var cursorX = 0, cursorY = 0, rowH = 0;
+    ordered.forEach(function (p) {
+      var s = placedShape(p);
+      if (cursorX > 0 && cursorX + s.w > maxW) {
+        cursorX = 0;
+        cursorY += rowH + gap;
+        rowH = 0;
+      }
+      p.cx = cursorX + s.w / 2;
+      p.cy = cursorY + s.h / 2;
+      cursorX += s.w + gap;
+      if (s.h > rowH) rowH = s.h;
+    });
   }
 
   function updateLayoutInfo() {
@@ -1072,7 +1105,8 @@
         dbg('session', { verified: state.verified });
         if (state.verified) {
           var o = $('#verify-overlay'); if (o) o.hidden = true;   // unblock the wizard
-          autoLoadConfig();  // /session/config is gated, so load only after we're verified
+          var willReload = autoLoadConfig();  // /session/config is gated, so load only after we're verified
+          if (!willReload) autoImportFromPirateHub();
         } else {
           setVerifyStatus('Verification failed — please try again.');
           resetTurnstile();
@@ -1202,15 +1236,190 @@
   function autoLoadConfig() {
     var param = getUrlParam('config');
     var url = param || getStoredConfigUrl();
-    if (!url) return;
+    if (!url) return false;
     var alreadyApplied = !CFG.usingDefault && CFG.configUrl && CFG.configUrl === url;
     if (alreadyApplied) {
       // Keep localStorage and the address bar in sync (e.g. arrived via a shared link).
       setStoredConfigUrl(url);
       if (!param) setConfigParam(url);
-      return;
+      return false;
     }
     loadConfigFromUrl(url, { reload: true });
+    return true;
+  }
+
+  // ==========================================================================
+  // PirateHub / Team 1058 Fabrication Queue 1-Click Single & Batch Auto-Import
+  // Supports:
+  //   ?importJob=<cors-manifest-url>  (JSON { material, thickness, parts: [{ name, filename, dxfUrl, qty }] })
+  //   ?dxfUrl=<cors-dxf-url>&name=...&material=...&thickness=...&qty=...
+  // ==========================================================================
+  function setImportBanner(msg, kind) {
+    var el = $('#piratehub-import-banner');
+    if (!el) return;
+    if (!msg) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    el.textContent = msg;
+    if (kind === 'error') {
+      el.style.borderColor = '#f85149';
+      el.style.background = 'rgba(248,81,73,0.14)';
+    } else if (kind === 'ok') {
+      el.style.borderColor = '#2ea043';
+      el.style.background = 'rgba(46,160,67,0.14)';
+    } else {
+      el.style.borderColor = '#2f81f7';
+      el.style.background = 'rgba(47,129,247,0.12)';
+    }
+  }
+
+  function mapPirateHubMaterial(raw) {
+    var s = String(raw || '').toLowerCase();
+    var sel = $('#f-material');
+    if (!sel || !s) return null;
+    var opts = Array.prototype.slice.call(sel.options).map(function (o) { return o.value; });
+    if (opts.indexOf(s) >= 0) return s;
+    if (/polycarb|lexan|pc\b/.test(s) && opts.indexOf('polycarbonate') >= 0) return 'polycarbonate';
+    if (/alum|6061|5052|7075|2024|metal/.test(s) && opts.indexOf('aluminum') >= 0) return 'aluminum';
+    if (/hdpe|delrin|acetal|uhmw|nylon|plastic/.test(s) && opts.indexOf('hdpe') >= 0) return 'hdpe';
+    if (/ply|wood|mdf|birch/.test(s) && opts.indexOf('plywood') >= 0) return 'plywood';
+    return null;
+  }
+
+  function applyImportedSetup(materialRaw, thicknessRaw) {
+    var matId = mapPirateHubMaterial(materialRaw);
+    if (matId) {
+      var sel = $('#f-material');
+      if (sel) {
+        sel.value = matId;
+        if (state.mode !== 'tubing') state.material = matId;
+      }
+    }
+    if (thicknessRaw) {
+      var cleaned = String(thicknessRaw).trim();
+      var inches = parseLength(cleaned);
+      if (inches && inches > 0 && inches < 12) {
+        state.thickness = inches;
+        state.thickness_text = cleaned;
+        var tin = $('#f-thickness');
+        if (tin) tin.value = cleaned;
+      }
+    }
+    updateSummary();
+  }
+
+  function clearImportUrlParams() {
+    try {
+      var u = new URL(window.location.href);
+      ['importJob', 'dxfUrl', 'name', 'material', 'thickness', 'qty'].forEach(function (k) {
+        u.searchParams.delete(k);
+      });
+      history.replaceState(null, '', u.toString());
+    } catch (e) {}
+  }
+
+  function autoImportFromPirateHub() {
+    var jobUrl = getUrlParam('importJob');
+    var singleDxfUrl = getUrlParam('dxfUrl');
+    if (!jobUrl && !singleDxfUrl) return;
+
+    var loadManifest;
+    if (jobUrl) {
+      if (!/^https?:\/\//i.test(jobUrl)) {
+        setImportBanner('Invalid PirateHub import URL.', 'error');
+        return;
+      }
+      setImportBanner('Loading parts from Team 1058 Fabrication Queue…', 'info');
+      loadManifest = fetch(jobUrl, { mode: 'cors' })
+        .then(function (r) {
+          if (!r.ok) throw new Error('Could not load Fab Queue job (HTTP ' + r.status + ')');
+          return r.json();
+        });
+    } else {
+      if (!/^https?:\/\//i.test(singleDxfUrl)) {
+        setImportBanner('Invalid DXF import URL.', 'error');
+        return;
+      }
+      var nm = getUrlParam('name') || 'PirateHubPart';
+      loadManifest = Promise.resolve({
+        material: getUrlParam('material') || '',
+        thickness: getUrlParam('thickness') || '',
+        parts: [{
+          name: nm,
+          filename: /\.dxf$/i.test(nm) ? nm : (nm + '.dxf'),
+          dxfUrl: singleDxfUrl,
+          qty: Math.max(1, parseInt(getUrlParam('qty') || '1', 10) || 1)
+        }]
+      });
+    }
+
+    loadManifest
+      .then(function (manifest) {
+        if (!manifest || !Array.isArray(manifest.parts) || manifest.parts.length === 0) {
+          throw new Error('No DXF parts found in Fab Queue job.');
+        }
+        applyImportedSetup(manifest.material, manifest.thickness);
+        var totalCopies = 0;
+        var failed = [];
+
+        var chain = Promise.resolve();
+        manifest.parts.forEach(function (entry, idx) {
+          chain = chain.then(function () {
+            var qty = Math.max(1, Math.min(20, parseInt(entry.qty || 1, 10) || 1));
+            var fname = entry.filename || ((entry.name || ('part_' + (idx + 1))) + '.dxf');
+            if (!/\.dxf$/i.test(fname)) fname += '.dxf';
+            setImportBanner('Importing part ' + (idx + 1) + ' of ' + manifest.parts.length + ': ' + (entry.name || fname) + '…', 'info');
+
+            return fetch(entry.dxfUrl, { mode: 'cors' })
+              .then(function (r) {
+                if (!r.ok) throw new Error('DXF download HTTP ' + r.status);
+                return r.blob();
+              })
+              .then(function (blob) {
+                var file = new File([blob], fname, { type: 'application/dxf' });
+                var fd = new FormData();
+                fd.append('file', file);
+                return fetch('/part-outline', { method: 'POST', body: fd })
+                  .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+                  .then(function (res) {
+                    if (!res.ok || !res.j || !res.j.success) {
+                      throw new Error((res.j && res.j.error) || 'Could not parse DXF outline');
+                    }
+                    for (var c = 0; c < qty; c++) {
+                      var outlineCopy = Object.assign({}, res.j, {
+                        name: qty > 1
+                          ? ((entry.name || res.j.name || fname.replace(/\.dxf$/i, '')) + ' #' + (c + 1))
+                          : (entry.name || res.j.name || fname.replace(/\.dxf$/i, ''))
+                      });
+                      addPartFromOutline(outlineCopy, file);
+                      totalCopies++;
+                    }
+                  });
+              })
+              .catch(function (err) {
+                failed.push((entry.name || fname) + ' (' + err.message + ')');
+              });
+          });
+        });
+
+        return chain.then(function () {
+          if (totalCopies > 0) {
+            autoPackParts();
+            gotoStep('layout');
+            var specBits = [manifest.thickness, manifest.material].filter(Boolean).join(' ');
+            var okMsg = '✓ Loaded ' + totalCopies + ' part' + (totalCopies === 1 ? '' : 's') +
+              (specBits ? ' (' + specBits + ')' : '') + ' from Team 1058 Fab Queue. Verify layout & click Next to generate G-code.';
+            if (failed.length) okMsg += ' Skipped: ' + failed.join(', ');
+            setImportBanner(okMsg, failed.length ? 'info' : 'ok');
+            clearImportUrlParams();
+          } else {
+            throw new Error(failed.length ? failed.join('; ') : 'Could not import any DXF parts.');
+          }
+        });
+      })
+      .catch(function (err) {
+        dbg('piratehub-import:err', String(err));
+        setImportBanner('PirateHub import failed: ' + (err.message || err), 'error');
+      });
   }
 
   function bindConfigSource() {

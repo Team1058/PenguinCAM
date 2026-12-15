@@ -15,5 +15,5 @@ COPY . .
 # Expose port (Railway sets PORT env var)
 EXPOSE $PORT
 
-# Start gunicorn
-CMD gunicorn frc_cam_gui_app:app --bind 0.0.0.0:$PORT
+# Start gunicorn (single worker + threads keeps Railway RAM footprint minimal)
+CMD gunicorn frc_cam_gui_app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120

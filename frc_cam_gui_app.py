@@ -333,6 +333,28 @@ os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 SCRIPT_DIR = Path(__file__).parent
 POST_PROCESSOR = SCRIPT_DIR / 'frc_cam_postprocessor.py'
 
+# Optional bundled default team configuration (e.g. Team 1058 Omio GRBL config)
+DEFAULT_TEAM_CONFIG_PATH = Path(
+    os.environ.get('DEFAULT_TEAM_CONFIG_PATH') or (SCRIPT_DIR / 'PenguinCAM-config.yaml')
+)
+DEFAULT_CONFIG_PUBLIC_URL = os.environ.get(
+    'DEFAULT_CONFIG_PUBLIC_URL',
+    'https://raw.githubusercontent.com/Team1058/PenguinCAM/main/PenguinCAM-config.yaml'
+)
+_BUNDLED_DEFAULT_CONFIG_DATA = {}
+if DEFAULT_TEAM_CONFIG_PATH.is_file():
+    try:
+        _bundled_yaml = DEFAULT_TEAM_CONFIG_PATH.read_text(encoding='utf-8')
+        _parsed_bundled, _bundled_warnings = validate_and_sanitize_config(_bundled_yaml, strict=False)
+        for _w in _bundled_warnings:
+            log(f"⚠️  Bundled default config note: {_w}")
+        if _parsed_bundled:
+            _BUNDLED_DEFAULT_CONFIG_DATA = TeamConfig.from_dict(_parsed_bundled)._data
+            _bt = TeamConfig.from_dict(_BUNDLED_DEFAULT_CONFIG_DATA)
+            log(f"✅ Loaded bundled default config: {_bt.team_name} (#{_bt.team_number}) from {DEFAULT_TEAM_CONFIG_PATH.name}")
+    except Exception as _cfg_err:
+        log(f"⚠️  Could not load bundled default config {DEFAULT_TEAM_CONFIG_PATH}: {_cfg_err}")
+
 # ============================================================================
 # Helper Functions
 # ============================================================================
@@ -482,8 +504,12 @@ def _active_team_config(machine_id=None):
     so a request that omits machine_id still matches what the page rendered."""
     if session.get('upload_config_data'):
         config = TeamConfig.from_dict(session['upload_config_data'])
+    elif session.get('team_config_data'):
+        config = TeamConfig.from_dict(session['team_config_data'])
+    elif _BUNDLED_DEFAULT_CONFIG_DATA:
+        config = TeamConfig.from_dict(_BUNDLED_DEFAULT_CONFIG_DATA)
     else:
-        config = TeamConfig.from_dict(session.get('team_config_data', {}))
+        config = TeamConfig()
     return config.for_machine(machine_id or session.get('machine_id'))
 
 
@@ -502,13 +528,10 @@ def _app_template_context(force_defaults=False):
     team_name = None if force_defaults else session.get('team_name')
 
     if force_defaults:
-        team_config_data = session.get('upload_config_data', {})
+        team_config_data = session.get('upload_config_data') or _BUNDLED_DEFAULT_CONFIG_DATA or {}
         using_default = not bool(team_config_data)
     else:
-        team_config_data = session.get('team_config_data', {})
-        # Derive from the data rather than the stored flag: the two are always written
-        # together by _load_team_config_into_session, and deriving means a session that
-        # never completed a lookup reports "defaults" instead of claiming a real config.
+        team_config_data = session.get('team_config_data') or _BUNDLED_DEFAULT_CONFIG_DATA or {}
         using_default = not bool(team_config_data)
     # Bind to the session's machine so this context reflects the same machine the compute
     # endpoints will use. active_machine_id resolves a stale/unknown session id back to the
@@ -571,8 +594,11 @@ def _app_template_context(force_defaults=False):
         # correctly server-side (before JS runs / on reload).
         'config_team_number': team_config.team_number,
         'config_team_name': team_config.team_name,
-        'config_url': (session.get('upload_config_url') if force_defaults
-                       else session.get('team_config_url')),
+        'config_url': (
+            session.get('upload_config_url') or (DEFAULT_CONFIG_PUBLIC_URL if _BUNDLED_DEFAULT_CONFIG_DATA else None)
+            if force_defaults
+            else session.get('team_config_url')
+        ),
         # One-shot result of an explicit /config/refresh click, consumed on this render so
         # it doesn't stick around on the next page load.
         'config_refresh_result': None if force_defaults else session.pop('config_refresh_result', None),
@@ -792,6 +818,34 @@ def _serve_wizard_upload():
                            onshape_ctx={}, theme='dark',
                            turnstile_sitekey=TURNSTILE_SITE_KEY,
                            **_app_template_context(force_defaults=True))
+
+
+@app.route('/healthz')
+@limiter.exempt
+def healthz():
+    """Lightweight health check endpoint for Railway and uptime monitors."""
+    cfg = TeamConfig.from_dict(_BUNDLED_DEFAULT_CONFIG_DATA) if _BUNDLED_DEFAULT_CONFIG_DATA else TeamConfig()
+    return jsonify({
+        'ok': True,
+        'team': cfg.team_number,
+        'team_name': cfg.team_name,
+        'machine': cfg.active_machine_id,
+    })
+
+
+@app.route('/PenguinCAM-config.yaml')
+@limiter.exempt
+def serve_bundled_config_yaml():
+    """Serve Team 1058's bundled PenguinCAM-config.yaml with permissive CORS."""
+    if not DEFAULT_TEAM_CONFIG_PATH.is_file():
+        return jsonify({'error': 'No bundled config available'}), 404
+    resp = app.response_class(
+        DEFAULT_TEAM_CONFIG_PATH.read_text(encoding='utf-8'),
+        mimetype='text/yaml; charset=utf-8'
+    )
+    resp.headers['Access-Control-Allow-Origin'] = '*'
+    resp.headers['Cache-Control'] = 'public, max-age=300'
+    return resp
 
 
 @app.route('/')
