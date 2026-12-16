@@ -197,13 +197,14 @@
     var stockD = opts.stockDepth || (maxY - minY);
     var stockH = opts.stockHeight || 0.25;
     this.stockHeight = stockH;
+    this.zZeroTop = Boolean(opts.zZeroTop);
     var stockGeo = new THREE.BoxGeometry(stockW, stockH, stockD);
     var stockMat = new THREE.MeshStandardMaterial({
       color: 0xe8f0ff, transparent: true, opacity: 0.15,
       metalness: 0.3, roughness: 0.7, side: THREE.DoubleSide, depthWrite: false
     });
     var stockMesh = new THREE.Mesh(stockGeo, stockMat);
-    stockMesh.position.set(stockW / 2, stockH / 2, -stockD / 2);
+    stockMesh.position.set(stockW / 2, this.zZeroTop ? (-stockH / 2) : (stockH / 2), -stockD / 2);
     stockMesh.renderOrder = -1;
     this.scene.add(stockMesh);
 
@@ -246,7 +247,7 @@
       var x, y, z;
       if (idx === 0) {
         x = move.from.x; y = move.from.y;
-        z = (!move.from.z || move.from.z === 0) ? this.stockHeight + 0.5 : move.from.z;
+        z = (!move.from.z || move.from.z === 0) ? (this.zZeroTop ? 0.5 : (this.stockHeight + 0.5)) : move.from.z;
       } else {
         x = move.to.x; y = move.to.y; z = move.to.z;
       }
@@ -262,7 +263,7 @@
       for (var i = idx; i < this.moves.length; i++) {
         var m = this.moves[i];
         if (i === idx) {
-          var fz = (i === 0 && (!m.from.z || m.from.z === 0)) ? this.stockHeight + 0.5 : m.from.z;
+          var fz = (i === 0 && (!m.from.z || m.from.z === 0)) ? (this.zZeroTop ? 0.5 : (this.stockHeight + 0.5)) : m.from.z;
           up.push(new THREE.Vector3(m.from.x, fz, -m.from.y));
         }
         up.push(new THREE.Vector3(m.to.x, m.to.z, -m.to.y));
@@ -278,7 +279,7 @@
       for (var k = 0; k <= idx; k++) {
         var mm = this.moves[k];
         if (k === 0) {
-          var fz2 = (!mm.from.z || mm.from.z === 0) ? this.stockHeight + 0.5 : mm.from.z;
+          var fz2 = (!mm.from.z || mm.from.z === 0) ? (this.zZeroTop ? 0.5 : (this.stockHeight + 0.5)) : mm.from.z;
           done.push(new THREE.Vector3(mm.from.x, fz2, -mm.from.y));
         }
         done.push(new THREE.Vector3(mm.to.x, mm.to.z, -mm.to.y));

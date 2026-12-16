@@ -1285,13 +1285,31 @@
     return null;
   }
 
-  function applyImportedSetup(materialRaw, thicknessRaw) {
-    var matId = mapPirateHubMaterial(materialRaw);
-    if (matId) {
-      var sel = $('#f-material');
-      if (sel) {
-        sel.value = matId;
-        if (state.mode !== 'tubing') state.material = matId;
+  function applyImportedSetup(materialRaw, thicknessRaw, opts) {
+    opts = opts || {};
+    var requestedMode = String(opts.mode || '').toLowerCase();
+    if (requestedMode === 'tubing') {
+      state.mode = 'tubing';
+      var radio = $('input[name="mode"][value="tubing"]');
+      if (radio) radio.checked = true;
+      applyModeUI();
+      if (opts.tubeHeight !== null && opts.tubeHeight !== undefined && opts.tubeHeight !== '') {
+        var thStr = String(opts.tubeHeight).trim();
+        var thIn = parseLength(thStr);
+        if (thIn && thIn > 0 && thIn < 12) {
+          state.tubeHeight = thIn;
+          var thin = $('#f-tube-height');
+          if (thin) thin.value = thStr;
+        }
+      }
+    } else {
+      var matId = mapPirateHubMaterial(materialRaw);
+      if (matId) {
+        var sel = $('#f-material');
+        if (sel) {
+          sel.value = matId;
+          if (state.mode !== 'tubing') state.material = matId;
+        }
       }
     }
     if (thicknessRaw) {
@@ -1357,7 +1375,10 @@
         if (!manifest || !Array.isArray(manifest.parts) || manifest.parts.length === 0) {
           throw new Error('No DXF parts found in Fab Queue job.');
         }
-        applyImportedSetup(manifest.material, manifest.thickness);
+        applyImportedSetup(manifest.material, manifest.thickness, {
+          mode: manifest.mode || (manifest.parts[0] && manifest.parts[0].mode) || '2d',
+          tubeHeight: manifest.tubeHeight != null ? manifest.tubeHeight : (manifest.parts[0] && manifest.parts[0].tubeHeight)
+        });
         var totalCopies = 0;
         var failed = [];
 
@@ -1403,11 +1424,15 @@
 
         return chain.then(function () {
           if (totalCopies > 0) {
-            autoPackParts();
+            if (state.mode !== 'tubing') autoPackParts();
             gotoStep('layout');
             var specBits = [manifest.thickness, manifest.material].filter(Boolean).join(' ');
-            var okMsg = '✓ Loaded ' + totalCopies + ' part' + (totalCopies === 1 ? '' : 's') +
-              (specBits ? ' (' + specBits + ')' : '') + ' from Team 1058 Fab Queue. Verify layout & click Next to generate G-code.';
+            var okMsg = state.mode === 'tubing'
+              ? ('✓ Loaded tube face from Team 1058 Fab Queue (Tubing mode • Z=0 at TOP FACE of tube' +
+                 (state.tubeHeight ? ', tube height ' + state.tubeHeight + '"' : '') +
+                 ', wall ' + state.thickness + '"). Verify orientation & click Next to generate G-code.')
+              : ('✓ Loaded ' + totalCopies + ' part' + (totalCopies === 1 ? '' : 's') +
+                 (specBits ? ' (' + specBits + ')' : '') + ' from Team 1058 Fab Queue. Verify layout & click Next to generate G-code.');
             if (failed.length) okMsg += ' Skipped: ' + failed.join(', ');
             setImportBanner(okMsg, failed.length ? 'info' : 'ok');
             clearImportUrlParams();
@@ -1646,6 +1671,7 @@
     viewer.load(resp.gcode, {
       stockWidth: W, stockDepth: D,
       stockHeight: stockH, toolDiameter: state.tool_diameter,
+      zZeroTop: state.mode === 'tubing',
     });
     dbg('preview', { w: W, d: D });
   }

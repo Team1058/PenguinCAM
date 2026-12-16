@@ -4995,8 +4995,9 @@ class FRCPostProcessor:
             gcode.append('( 2. Zero G54 to the tube for this job )')
         else:
             gcode.append(f'( 2. Jig uses fixed {self.tube_wcs} work coordinate system )')
-        gcode.append(f'( 3. {self.tube_wcs} origin is at bottom-left corner of tube face )')
-        gcode.append('( 4. X = tube width, Y = into tube, Z = tube height )')
+        gcode.append(f'( 3. {self.tube_wcs} X/Y origin is at bottom-left corner of tube face )')
+        gcode.append(f'( 4. {self.tube_wcs} Z=0 is at TOP FACE of tube - probe top of tube! )')
+        gcode.append('( 5. X = tube width, Y = into tube, Z <= 0 cuts into top wall )')
         gcode.append('( )')
 
         # === INITIALIZATION ===
@@ -5015,8 +5016,19 @@ class FRCPostProcessor:
         gcode.append(self._tube_wcs_activate_gcode())
         gcode.append('')
 
-        # Safe height above the tube, in work coordinates (portable - no G53).
-        tube_safe_z = tube_height + 0.25
+        # Team 1058 Tubing Z=0 Convention: Z=0.0000" is at the TOP FACE of the tube
+        # (probed on top of the tube). Safe Z is positive clearance above the top face.
+        tube_safe_z = max(0.25, float(getattr(self, 'clearance_height', 0.25) or 0.25))
+
+        def _shift_lines_z_to_top_zero(lines):
+            shifted = []
+            for ln in lines:
+                stripped = ln.lstrip()
+                if not stripped or stripped.startswith('(') or 'G53' in stripped:
+                    shifted.append(ln)
+                else:
+                    shifted.append(self._offset_coordinate(ln, 'Z', -tube_height))
+            return shifted
 
         # Determine tube width for facing operations
         if tube_width is None:
@@ -5056,17 +5068,16 @@ class FRCPostProcessor:
                 stepdown, facing_depth, finish_allowance
             )
 
-            # Facing toolpath Y coordinates are already absolute (calculated in _generate_parametric_tube_facing)
-            # No additional offset needed - the face positions are set by roughing_tool_edge/finishing_tool_edge
-            for line in facing_toolpath:
+            # Facing toolpath Z is generated with Z=0 at tube bottom; shift by -tube_height so Z=0 is at top face
+            for line in _shift_lines_z_to_top_zero(facing_toolpath):
                 gcode.append(line)
             gcode.append('')
 
         # Machine the pattern on this face
         gcode.append('( Machine pattern on first face )')
         gcode.append('( Machining holes and pockets only - perimeter is tube face )')
-        z_offset = tube_height - self.material_thickness
-        gcode.append(f'( Z offset: +{z_offset:.3f}", tube_height - wall_thickness )')
+        z_offset = -self.material_thickness
+        gcode.append(f'( Z=0 at TOP FACE of tube; Z offset: {z_offset:.4f}", cuts 0.0000" down to -{self.material_thickness + self.sacrifice_board_depth:.4f}" )')
         # Y offset for first face: matches facing offset so holes align with face
         y_offset_first_face = self.tube_facing_offset if square_end else 0.0
         gcode.append(f'( Y offset: +{y_offset_first_face:.3f}", rough end will be milled back )')
@@ -5078,7 +5089,7 @@ class FRCPostProcessor:
             gcode.append('')
             gcode.append('( === CUT TUBE TO LENGTH - PHASE 1 === )')
             cut_gcode = self._generate_cut_to_length(tube_width, tube_height, tube_length, phase=1, square_end=square_end)
-            gcode.extend(cut_gcode)
+            gcode.extend(_shift_lines_z_to_top_zero(cut_gcode))
 
         # === PAUSE FOR FLIP ===
         gcode.extend(self._generate_pause_and_park_gcode(
@@ -5108,9 +5119,8 @@ class FRCPostProcessor:
                 stepdown, facing_depth, finish_allowance, phase=2
             )
 
-            # Facing toolpath Y coordinates are already absolute (calculated in _generate_parametric_tube_facing)
-            # No additional offset needed - the face positions are set by roughing_tool_edge/finishing_tool_edge
-            for line in facing_toolpath:
+            # Facing toolpath Z is generated with Z=0 at tube bottom; shift by -tube_height so Z=0 is at top face
+            for line in _shift_lines_z_to_top_zero(facing_toolpath):
                 gcode.append(line)
             gcode.append('')
 
@@ -5123,8 +5133,8 @@ class FRCPostProcessor:
         else:
             gcode.append('( Machine pattern on second face - X-mirrored )')
             gcode.append('( Pattern is X-mirrored, tube flipped end-for-end, so holes align opposite )')
-        z_offset = tube_height - self.material_thickness
-        gcode.append(f'( Z offset: +{z_offset:.3f}", tube_height - wall_thickness )')
+        z_offset = -self.material_thickness
+        gcode.append(f'( Z=0 at TOP FACE of tube; Z offset: {z_offset:.4f}", cuts 0.0000" down to -{self.material_thickness + self.sacrifice_board_depth:.4f}" )')
         # Y offset: 0 for Phase 2 - work zero is re-established after flip, face is at Y=0"
         y_offset_phase2 = 0.0
         gcode.append(f'( Y offset: {y_offset_phase2:.4f}", face at Y=0, no offset needed )')
@@ -5143,7 +5153,7 @@ class FRCPostProcessor:
             gcode.append('')
             gcode.append('( === CUT TUBE TO LENGTH - PHASE 2 === )')
             cut_gcode = self._generate_cut_to_length(tube_width, tube_height, tube_length, phase=2, square_end=square_end)
-            gcode.extend(cut_gcode)
+            gcode.extend(_shift_lines_z_to_top_zero(cut_gcode))
 
         # === END ===
         gcode.append('')
@@ -5218,6 +5228,7 @@ class FRCPostProcessor:
                 'num_holes_per_face': face1_holes,
                 'num_pockets_per_face': face1_pockets,
                 'two_face': two_face,
+                'z_zero': 'top_face',
                 'has_perimeter': False,
                 'total_lines': len(gcode),
                 'cycle_time_seconds': time_estimate['total'],
